@@ -9,7 +9,7 @@ cimport petsc4py.PETSc as PETSc
 include "petschdr.pxi"
 
 
-def create_forest(PETSc.DM base, PetscInt refinement_level, PetscInt overlap):
+def create_forest(PETSc.DM base, PetscInt refinement_level, PetscInt overlap) -> PETSc.DM:
     """Create a forest of octrees with one tree for each cell of a mesh.
 
     Parameters
@@ -36,7 +36,7 @@ def create_forest(PETSc.DM base, PetscInt refinement_level, PetscInt overlap):
     return forest
 
 
-def adapt_forest(PETSc.DM forest, PETSc.DMLabel adapt_label):
+def adapt_forest(PETSc.DM forest, PETSc.DMLabel adapt_label) -> PETSc.DM:
     """Create a new forest from the adaptation flags of the cells of a forest.
 
     Parameters
@@ -62,7 +62,7 @@ def adapt_forest(PETSc.DM forest, PETSc.DMLabel adapt_label):
     return new_forest
 
 
-def forget_adaptivity_forest(PETSc.DM forest):
+def forget_adaptivity_forest(PETSc.DM forest) -> None:
     """Release the forest that a forest was adapted from.
 
     Parameters

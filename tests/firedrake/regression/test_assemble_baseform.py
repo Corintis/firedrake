@@ -317,6 +317,24 @@ def test_formsum_matrix_self(M):
     assert np.allclose(expected.petscmat[:, :], result.petscmat[:, :], rtol=1E-14)
 
 
+def test_mixed_form_plus_matrix_allocation(mesh):
+    V = FunctionSpace(mesh, "DG", 0)
+    W = V * V
+    u = TrialFunction(W)
+    v = TestFunction(W)
+    a = inner(u, v)*dx
+    A = assemble(a, mat_type="aij")
+    b = assemble(inner(Constant((1, 2)), v)*dx)
+    uh = Function(W)
+    problem = LinearVariationalProblem(a + A, b, uh)
+    solver = LinearVariationalSolver(problem, solver_parameters={
+        "mat_type": "aij", "ksp_type": "preonly", "pc_type": "jacobi"})
+    solver.solve()
+    # The operator a + A is 2 times the mass matrix
+    assert np.allclose(uh.subfunctions[0].dat.data_ro, 0.5)
+    assert np.allclose(uh.subfunctions[1].dat.data_ro, 1)
+
+
 def test_zero_form(M, f, one):
     zero_form = assemble(action(action(M, f), one))
     assert isinstance(zero_form, ScalarType.type)

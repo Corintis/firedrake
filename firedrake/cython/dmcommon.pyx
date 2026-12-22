@@ -559,7 +559,7 @@ def local_facet_number(mesh, facet_type):
     return facet_number
 
 
-def local_hanging_facet_number(mesh) -> np.ndarray:
+def local_hanging_facet_number(mesh: "MeshTopology") -> np.ndarray:
     """Return the local facet numbers on both sides of the hanging facets.
 
     Parameters
@@ -638,7 +638,7 @@ def local_hanging_facet_number(mesh) -> np.ndarray:
     return facet_number
 
 
-def local_hanging_facet_orientation(mesh) -> np.ndarray:
+def local_hanging_facet_orientation(mesh: "MeshTopology") -> np.ndarray:
     """Return the facet orientations on both sides of the hanging facets.
 
     Parameters
@@ -1500,7 +1500,7 @@ def cell_closures_and_perms_quad(mesh, const PetscInt[::1] cell_orientations):
     return np.asarray(cell_closure), np.asarray(closure_perms)
 
 
-def label_quad_orientations(mesh, closure_perms: np.ndarray) -> None:
+def label_quad_orientations(mesh: "MeshTopology", closure_perms: np.ndarray) -> None:
     """Store the orientation of each quadrilateral cell in a label.
 
     The label value is the position, among the vertices of the DMPlex closure
@@ -1528,7 +1528,7 @@ def label_quad_orientations(mesh, closure_perms: np.ndarray) -> None:
         CHKERR(DMLabelSetValue(label, c, perms[c, 0]))
 
 
-def quad_orientations_from_label(mesh) -> np.ndarray:
+def quad_orientations_from_label(mesh: "MeshTopology") -> np.ndarray:
     """Return the cell orientations that `label_quad_orientations` stored.
 
     Parameters
@@ -2672,6 +2672,8 @@ def facets_with_label(mesh, label_name):
 
     plex = mesh.topology_dm
     CHKERR(DMGetLabel(plex.dm, label_name.encode(), &label))
+    if label == NULL:
+        raise ValueError(f"The mesh does not have the label '{label_name}'")
 
     # Create a temporary index for the facet label, this enables membership testing
     pStart, pEnd = plex.getChart()

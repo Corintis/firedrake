@@ -1,5 +1,6 @@
 import numpy
 from collections import namedtuple, OrderedDict
+from collections.abc import Sequence
 from typing import Any
 
 from ufl import Coefficient, FunctionSpace
@@ -14,7 +15,7 @@ import loopy as lp
 from tsfc import kernel_args
 from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
-from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type, child_facets
+from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type, ChildFacet, child_facets
 from tsfc.loopy import generate as generate_loopy
 
 
@@ -312,7 +313,22 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             else:
                 self._entity_numbers[domain] = {None: None}
 
-    def entity_ids(self, domain, restriction):
+    def entity_ids(self, domain: AbstractDomain, restriction: str | None) -> Sequence[int | ChildFacet]:
+        """Return the target indices of `entity_number`.
+
+        Parameters
+        ----------
+        domain
+            The mesh.
+        restriction
+            The side of an interior facet: ``'+'``, ``'-'`` or `None`.
+
+        Returns
+        -------
+        collections.abc.Sequence[int | ChildFacet]
+            The children of all facets on the ``'-'`` side of a hanging facet,
+            and local entity numbers in all other cases.
+        """
         if self._domain_integral_type_map[domain] == 'interior_facet_hanging' and restriction == '-':
             # The facet of integration is a whole facet of the '+' cell, but only
             # a child of a larger facet of the '-' cell.

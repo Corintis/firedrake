@@ -58,8 +58,23 @@ class KernelInterface(metaclass=ABCMeta):
         """Mesh cell size as a GEM expression.  Shape (nvertex, ) in FIAT vertex ordering."""
 
     @abstractmethod
-    def entity_ids(self, domain, restriction):
-        """Target indices of entity_number."""
+    def entity_ids(self, domain, restriction: str | None):
+        """Return the target indices of `entity_number`.
+
+        Parameters
+        ----------
+        domain : ufl.AbstractDomain
+            The mesh.
+        restriction
+            The side of an interior facet: ``'+'``, ``'-'`` or `None`.
+
+        Returns
+        -------
+        collections.abc.Sequence[int | tsfc.kernel_interface.common.ChildFacet]
+            The local entity numbers. The coarse side of a hanging facet has a
+            `~tsfc.kernel_interface.common.ChildFacet` for each child of each
+            facet.
+        """
 
     @abstractmethod
     def entity_number(self, domain, restriction):

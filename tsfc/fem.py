@@ -12,7 +12,7 @@ import numpy
 import ufl
 from FIAT.orientation_utils import Orientation as FIATOrientation
 from FIAT.reference_element import UFCHexahedron, UFCQuadrilateral, UFCSimplex, make_affine_mapping
-from FIAT.reference_element import TensorProductCell
+from FIAT.reference_element import Cell, TensorProductCell
 from finat.physically_mapped import PhysicalGeometry
 from finat.finiteelementbase import FiniteElementBase
 from finat.point_set import PointSet, PointSingleton
@@ -189,8 +189,23 @@ class ChildPointSet(PointSet):
         self.indices = indices
 
 
-def child_vertex(cell, integration_dim: int, child: int) -> numpy.ndarray:
-    """Return the vertex of the reference facet that a child contains."""
+def child_vertex(cell: Cell, integration_dim: int, child: int) -> numpy.ndarray:
+    """Return the vertex of the reference facet that a child contains.
+
+    Parameters
+    ----------
+    cell
+        The reference cell.
+    integration_dim
+        The dimension of the facet.
+    child
+        The local number, in the facet, of the vertex.
+
+    Returns
+    -------
+    numpy.ndarray
+        The coordinates of the vertex in the reference facet.
+    """
     return numpy.asarray(cell.construct_subelement(integration_dim).get_vertices()[child])
 
 
@@ -228,7 +243,8 @@ class CellKernelInterface(ProxyKernelInterface):
         super().__init__(wrapee)
         self._domain = domain
 
-    def entity_ids(self, domain, restriction):
+    def entity_ids(self, domain: ufl.AbstractDomain, restriction: str | None) -> tuple[int]:
+        """Return the only cell of the reference cell."""
         if domain is not self._domain:
             raise ValueError(f"{domain} != {self._domain}")
         return (0,)

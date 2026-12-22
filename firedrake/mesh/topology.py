@@ -494,6 +494,10 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def interior_facets(self):
+        """Return the interior facets between cells of the same size.
+
+        `interior_facets_hanging` has the other interior facets.
+        """
         return self._entity_axes("interior_facet")
 
     @cached_property_until_topology_changes

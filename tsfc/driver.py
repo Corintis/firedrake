@@ -97,13 +97,22 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
 
     validate_domains(form_data.preprocessed_form)
 
+    all_meshes = extract_domains(form)
+    hanging_domains = [all_meshes[i] for i in (parameters or {}).get("hanging_facet_domains", ())]
+
     # Create local kernels.
     kernels = []
     for integral_data in form_data.integral_data:
         start = time.time()
         if integral_data.integrals:
             integral_types = [integral_data.integral_type]
-            if parameters and parameters.get("hanging_facets") and integral_data.integral_type == "interior_facet":
+            if any(
+                domain in hanging_domains and type_ == "interior_facet"
+                for domain, type_ in integral_data.domain_integral_type_map.items()
+                if domain is not integral_data.domain
+            ):
+                raise NotImplementedError("Integrals over hanging facets cannot involve several meshes")
+            if integral_data.domain in hanging_domains and integral_data.integral_type == "interior_facet":
                 integral_types.append("interior_facet_hanging")
             for integral_type in integral_types:
                 kernel = compile_integral(integral_data, form_data, prefix, parameters,
@@ -138,7 +147,7 @@ def make_kernel_builder(integral_data_info: TSFCIntegralDataInfo,
     return builder
 
 
-def compile_integral(integral_data, form_data, prefix, parameters, *, integral_type=None,
+def compile_integral(integral_data, form_data, prefix, parameters, *, integral_type: str | None = None,
                      diagonal=False, return_increments=True):
     r"""
     Compile a UFL integral into an assembly kernel.
@@ -153,7 +162,7 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, integral_t
         Kernel name will start with this string.
     parameters : dict
         Parameters object.
-    integral_type : str | None
+    integral_type
         TSFC integral type of the kernel. Defaults to the UFL integral type.
     diagonal : bool
         Are we building a kernel for the diagonal of a rank-2 element tensor?

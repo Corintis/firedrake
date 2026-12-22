@@ -112,6 +112,8 @@ def refine_marked_elements(mesh, cell_marker):
     """
     if mesh._forest is not None:
         return refine_octree_mesh(mesh, cell_marker)
+    if mesh.topology.has_hanging_facets:
+        raise NotImplementedError("Can only refine a mesh with hanging nodes that OctreeMesh made")
 
     with cell_marker.dat.vec_ro as v:
         _, num_refinements = v.max()

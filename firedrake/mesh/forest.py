@@ -54,6 +54,15 @@ def OctreeMesh(base_mesh: MeshGeometry, refinement_level: int = 0) -> MeshGeomet
     the facets between cells of different size, the ``'+'`` side is the smaller
     cell.
 
+    On these facets, `ufl.FacetArea` is the area of the facet of the smaller
+    cell on both sides. The usual cell size ``CellVolume(mesh)/FacetArea(mesh)``
+    is thus larger on the ``'-'`` side than the length of the larger cell: 2
+    times on quadrilaterals and 4 times on hexahedra. Take this into account in
+    penalty terms.
+
+    The mesh always has an overlap of one layer of cells. The overlap of
+    ``base_mesh`` has no effect.
+
     This function requires PETSc with p4est
     (configure PETSc with ``--download-p4est``).
     """
@@ -91,8 +100,8 @@ def refine_octree_mesh(mesh: MeshGeometry, cell_marker: Function) -> MeshGeometr
     mesh
         The mesh to refine.
     cell_marker
-        A DG0 function on ``mesh``: cells with a positive value ``n`` are
-        refined ``n`` times.
+        A scalar DG0 function on ``mesh``: cells with a positive value ``n``
+        are refined ``n`` times.
 
     Returns
     -------
@@ -100,12 +109,20 @@ def refine_octree_mesh(mesh: MeshGeometry, cell_marker: Function) -> MeshGeometr
         The refined mesh. It does not share its parallel distribution with
         ``mesh``.
     """
+    V = cell_marker.function_space()
+    if V.mesh() is not mesh:
+        raise ValueError("The marker must be defined on the mesh to refine")
+    element = V.ufl_element()
+    if element.family() not in {"DQ", "Discontinuous Lagrange"} or element.degree() != 0 or V.value_size != 1:
+        raise ValueError(f"The marker must be a scalar function in DG0, not {element}")
+    _check_plex_coordinates(mesh)
+
     forest = mesh._forest
     plex = mesh.topology_dm
-    # The number of refinements that remain for each cell of the DMPlex
-    refinements = np.rint(
-        cell_marker.dat.data_ro_with_halos.real[mesh.topology._old_to_new_cell_numbering]
-    ).astype(IntType)
+    marks = cell_marker.dat.data_ro_with_halos.real[mesh.topology._old_to_new_cell_numbering]
+    # The number of refinements that remain for each cell of the DMPlex. Each
+    # positive value refines the cell at least one time.
+    refinements = np.maximum(np.rint(marks), marks > 0).astype(IntType)
 
     while True:
         # PETSc copies the labels of a cell to its children, and moves them to
@@ -147,7 +164,11 @@ def refine_octree_mesh(mesh: MeshGeometry, cell_marker: Function) -> MeshGeometr
 
 
 def _check_plex_coordinates(mesh: MeshGeometry) -> None:
-    """Raise an error if the DMPlex does not hold the coordinates of a mesh."""
+    """Raise an error if the DMPlex does not hold the coordinates of a mesh.
+
+    p4est reads the coordinates of the DMPlex, so it ignores any other change
+    of the coordinates.
+    """
     coordinates = mesh.coordinates
     element = coordinates.function_space().ufl_element()
     if element.family() != "Q" or element.degree() != 1:
@@ -155,11 +176,15 @@ def _check_plex_coordinates(mesh: MeshGeometry) -> None:
             f"OctreeMesh requires continuous coordinates of degree 1, not {element}"
         )
     plex_coordinates = coordinates_from_topology(mesh.topology, element)
-    same = np.allclose(coordinates.dat.data_ro, plex_coordinates.dat.data_ro)
+    expected = plex_coordinates.dat.data_ro
+    error = np.max(np.abs(coordinates.dat.data_ro - expected), initial=0)
+    scale = np.max(np.abs(expected), initial=0)
     with temp_internal_comm(mesh.comm) as icomm:
-        same = icomm.allreduce(same, MPI.LAND)
-    if not same:
-        raise NotImplementedError("OctreeMesh does not support a mesh with changed coordinates")
+        error = icomm.allreduce(error, MPI.MAX)
+        scale = icomm.allreduce(scale, MPI.MAX)
+    # Written such that NaN coordinates are also an error
+    if not error <= 1e-12*scale:
+        raise NotImplementedError("Octree refinement does not support a mesh with changed coordinates")
 
 
 def _mesh_from_forest(forest: PETSc.DM, plex: PETSc.DMPlex, source_mesh: MeshGeometry) -> MeshGeometry:

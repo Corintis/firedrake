@@ -16,7 +16,7 @@ from ufl.algorithms.apply_coefficient_split import CoefficientSplitter
 import gem
 import petsctools
 import numpy
-from FIAT.reference_element import TensorProductCell
+from FIAT.reference_element import Cell, TensorProductCell
 from finat.cell_tools import max_complex
 from finat.quadrature import AbstractQuadratureRule
 from gem.node import traversal
@@ -99,8 +99,21 @@ class KernelBuilderBase(KernelInterface):
         else:
             return self._cell_sizes[domain][0]
 
-    def entity_ids(self, domain, restriction):
-        """Target indices of entity_number."""
+    def entity_ids(self, domain, restriction: str | None):
+        """Return the target indices of `entity_number`.
+
+        Parameters
+        ----------
+        domain : ufl.AbstractDomain
+            The mesh.
+        restriction
+            The side of an interior facet: ``'+'``, ``'-'`` or `None`.
+
+        Returns
+        -------
+        collections.abc.Sequence[int]
+            The local entity numbers. They are the same on both sides.
+        """
         if not hasattr(self, "_entity_ids"):
             raise RuntimeError("Haven't called set_entity_numbers")
         return self._entity_ids[domain]
@@ -644,12 +657,12 @@ def split_entity_id(entity_id: int | ChildFacet) -> tuple[int, int | None]:
         return entity_id, None
 
 
-def child_facets(fiat_cell) -> list[ChildFacet]:
+def child_facets(fiat_cell: Cell) -> list[ChildFacet]:
     """Return the children of all facets of a reference cell.
 
     Parameters
     ----------
-    fiat_cell : FIAT.reference_element.Cell
+    fiat_cell
         The reference cell.
 
     Returns
@@ -670,6 +683,16 @@ def ufl_integral_type(integral_type: str) -> str:
     """Return the UFL integral type of a TSFC integral type.
 
     UFL does not distinguish between conforming and hanging interior facets.
+
+    Parameters
+    ----------
+    integral_type
+        The TSFC integral type.
+
+    Returns
+    -------
+    str
+        The UFL integral type.
     """
     if integral_type == "interior_facet_hanging":
         return "interior_facet"

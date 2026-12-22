@@ -809,7 +809,9 @@ values from f.)"""
             The adaptively refined mesh, recording this mesh as its
             ``_adaptive_parent`` and the DMPlex points relative to it as its
             ``_adaptive_fine_to_coarse_points``, ready to be passed to
-            :meth:`~firedrake.mg.mesh.HierarchyBase.add_mesh`.
+            :meth:`~firedrake.mg.mesh.HierarchyBase.add_mesh`. These
+            attributes are not set for a mesh made by
+            `~firedrake.mesh.forest.OctreeMesh`.
         """
         from firedrake.adapt import refine_marked_elements
         return refine_marked_elements(self, mark)

@@ -2548,6 +2548,8 @@ def extrude_interior_facet_maps(V: WithGeometry | Function | Cofunction) -> tupl
     if isinstance(V, (Function, Cofunction)):
         V = V.function_space()
     mesh = V.mesh()
+    if mesh.topology.has_hanging_facets:
+        raise NotImplementedError("FDM does not support interior facets on meshes with hanging nodes")
     if mesh.extruded:
         iterset_vert = mesh.interior_facets_vert.owned
         iterset_horiz = mesh.interior_facets_horiz.owned
