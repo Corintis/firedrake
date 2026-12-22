@@ -570,6 +570,12 @@ class WithGeometryBase:
                 new = FunctionSpace(topology, element, name=name, **kwargs)
         # Skip this if we are just building subspaces of an abstract MixedFunctionSpace
         if mesh is not topology:
+            for V in new:
+                if V.mesh().has_hanging_facets and element.family() != "Real" and not V.finat_element.is_dg():
+                    raise NotImplementedError(
+                        "Meshes with hanging nodes only support discontinuous elements, "
+                        f"not {V.ufl_element()}"
+                    )
             # Create a concrete WithGeometry or FiredrakeDualSpace on this mesh
             new = cls(new, mesh)
         return new

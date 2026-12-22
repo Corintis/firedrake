@@ -265,6 +265,8 @@ def MeshHierarchy(mesh, refinement_levels=0,
 
     nlevels = refinement_levels + 1
     is_netgen = hasattr(mesh, "netgen_mesh")
+    if mesh.topology.has_hanging_facets:
+        raise NotImplementedError("Cannot make a MeshHierarchy from a mesh with hanging nodes")
     if netgen_flags is not None and not isinstance(netgen_flags, dict):
         raise TypeError("netgen_flags must be a dictionary or None")
     if netgen_flags is not None and not is_netgen:

@@ -103,6 +103,8 @@ class MeshGeometry(ufl.Mesh, MeshGeometryMixin):
         # these are set by firedrake.adapt.refine_marked_elements
         self._adaptive_parent = None
         self._adaptive_fine_to_coarse_points = None
+        # this is set by firedrake.mesh.forest for meshes made of octrees
+        self._forest = None
 
         self.topology = topology
         self.geometric_shared_data_cache = defaultdict(dict)

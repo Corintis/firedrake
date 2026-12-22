@@ -5,6 +5,7 @@ from firedrake.mesh.extruded import ExtrudedMesh, ExtrudedMeshTopology  # noqa: 
 from firedrake.mesh.geometry import (  # noqa: F401
     DEFAULT_MESH_NAME, Mesh, MeshGeometry, make_mesh_from_coordinates, make_mesh_from_mesh_topology
 )
+from firedrake.mesh.forest import OctreeMesh  # noqa: F401
 from firedrake.mesh.sequence import MeshSequenceGeometry, MeshSequenceTopology, extract_mesh_topologies  # noqa: F401
 from firedrake.mesh.submesh import RelabeledMesh, SubDomainData, Submesh  # noqa: F401
 from firedrake.mesh.topology import (  # noqa: F401

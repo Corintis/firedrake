@@ -184,6 +184,13 @@ def extensions():
         sources=[os.path.join("firedrake", "cython", "dmcommon.pyx")],
         **(mpi_ + petsc_ + numpy_)
     ))
+    # firedrake/cython/forestimpl.pyx: petsc, numpy
+    cython_list.append(Extension(
+        name="firedrake.cython.forestimpl",
+        language="c",
+        sources=[os.path.join("firedrake", "cython", "forestimpl.pyx")],
+        **(mpi_ + petsc_ + numpy_)
+    ))
     # firedrake/cython/hdf5interface.pyx: petsc, numpy, hdf5
     cython_list.append(Extension(
         name="firedrake.cython.hdf5interface",

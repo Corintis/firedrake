@@ -166,6 +166,11 @@ class TSFCKernel:
 SplitKernel = collections.namedtuple("SplitKernel", ["indices", "kinfo"])
 
 
+def _has_hanging_facets(form: ufl.BaseForm) -> bool:
+    """Return whether any mesh of a form can have hanging facets."""
+    return any(mesh.topology.has_hanging_facets for mesh in extract_domains(form))
+
+
 def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=(), diagonal=False, access=op3.INC):
     return (
         form.signature(),
@@ -175,6 +180,7 @@ def _compile_form_hashkey(form, name, parameters=None, split=True, dont_split=()
         _make_dont_split_numbers(dont_split, form),
         diagonal,
         access,
+        _has_hanging_facets(form),
     )
 
 
@@ -236,6 +242,7 @@ def compile_form(form, name, parameters=None, split=True, dont_split=(), diagona
         _ = parameters
         parameters = default_parameters["form_compiler"].copy()
         parameters.update(_)
+    parameters["hanging_facets"] = _has_hanging_facets(form)
 
     kernels = []
     numbering = form.terminal_numbering()

@@ -47,6 +47,8 @@ def RelabeledMesh(mesh, indicator_functions, subdomain_ids, **kwargs):
         raise NotImplementedError("Currently does not work with VertexOnlyMesh")
     elif isinstance(tmesh, ExtrudedMeshTopology):
         raise NotImplementedError("Currently does not work with ExtrudedMesh; use RelabeledMesh() on the base mesh and then extrude")
+    elif tmesh.has_hanging_facets:
+        raise NotImplementedError("Currently does not work with hanging nodes; use RelabeledMesh() on the base mesh of the OctreeMesh")
     if not isinstance(indicator_functions, Sequence) or \
        not isinstance(subdomain_ids, Sequence):
         raise ValueError("indicator_functions and subdomain_ids must be `list`s or `tuple`s of the same length")
@@ -257,6 +259,8 @@ def Submesh(mesh, subdim=None, subdomain_id=None, label_name=None, name=None, ig
         raise NotImplementedError("Can not create a submesh of an ``ExtrudedMesh``")
     elif isinstance(mesh.topology, VertexOnlyMeshTopology):
         raise NotImplementedError("Can not create a submesh of a ``VertexOnlyMesh``")
+    elif mesh.topology.has_hanging_facets:
+        raise NotImplementedError("Can not create a submesh of a mesh with hanging nodes")
 
     subplex = dmcommon.submesh_create(mesh.topology_dm, subdim, label_name, subdomain_id, ignore_halo, comm=comm)
 

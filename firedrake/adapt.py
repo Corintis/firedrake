@@ -18,6 +18,7 @@ from firedrake.function import Function
 from firedrake.functionspace import FunctionSpace, TensorFunctionSpace
 from firedrake.logging import RED, warning
 from firedrake.mesh import Mesh, DISTRIBUTION_PARAMETERS_NOOP
+from firedrake.mesh.forest import refine_octree_mesh
 from firedrake.netgen import _snap_to_netgen, _curve_netgen_mesh
 from firedrake.petsc import PETSc
 from firedrake.solving_utils import _SNESContext
@@ -106,7 +107,12 @@ def refine_marked_elements(mesh, cell_marker):
         The adaptively refined mesh, with ``_adaptive_parent`` set to
         ``mesh`` and ``_adaptive_fine_to_coarse_points`` set to the DMPlex
         point of ``mesh`` that each of its DMPlex points was refined from.
+        These attributes are not set for a mesh made by
+        `~firedrake.mesh.forest.OctreeMesh`.
     """
+    if mesh._forest is not None:
+        return refine_octree_mesh(mesh, cell_marker)
+
     with cell_marker.dat.vec_ro as v:
         _, num_refinements = v.max()
     # Always run at least one adaptation pass, even when no cell is marked,

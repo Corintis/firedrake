@@ -450,6 +450,8 @@ class BaseFormAssembler(AbstractFormAssembler):
             test, _ = self._form.arguments()
             if test.function_space().mesh().extruded:
                 return ("interior_facet_vert", "interior_facet_horiz")
+            elif test.function_space().mesh().topology.has_hanging_facets:
+                return ("interior_facet", "interior_facet_hanging")
             else:
                 return ("interior_facet", )
         else:
@@ -2010,6 +2012,13 @@ class ParloopBuilder:
             assert integral_type == "interior_facet"
         return mesh.interior_facet_local_facet_indices[index]
 
+    @_as_parloop_arg.register(kernel_args.InteriorFacetHangingKernelArg)
+    def _(self, _, index):
+        mesh = next(self._active_interior_facets)
+        if mesh is not self._mesh:
+            raise NotImplementedError
+        return mesh.interior_facet_hanging_local_facet_indices[index]
+
     @_as_parloop_arg.register(kernel_args.ExteriorFacetVertKernelArg)
     def _(self, _, index):
         mesh = next(self._active_exterior_facets)
@@ -2046,7 +2055,10 @@ class ParloopBuilder:
         if mesh is not self._mesh:
             index, integral_type = mesh.topology.trans_mesh_entity_map(self._iterset)
             assert integral_type == "interior_facet"
-        return mesh._interior_facet_local_orientation_dat[index]
+        if self._integral_type == "interior_facet_hanging":
+            return mesh._interior_facet_hanging_local_orientation_dat[index]
+        else:
+            return mesh._interior_facet_local_orientation_dat[index]
 
     @_as_parloop_arg.register(CellFacetKernelArg)
     def _as_parloop_arg_cell_facet(self, _, index):
