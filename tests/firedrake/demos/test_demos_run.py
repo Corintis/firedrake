@@ -117,6 +117,10 @@ DEMO_PARAMS = [
         marks=[pytest.mark.skipcomplex, pytest.mark.skipvtk],
     ),
     pytest.param(
+        Demo(("octree_refinement", "octree_refinement")),
+        marks=[pytest.mark.skipcomplex, pytest.mark.skipp4est],
+    ),
+    pytest.param(
         Demo(("poisson_adaptive_eigenvalue", "poisson_adaptive_eigenvalue")),
         marks=[pytest.mark.skipcomplex, pytest.mark.skipnetgen, pytest.mark.skipslepc, pytest.mark.skipvtk],
     ),
