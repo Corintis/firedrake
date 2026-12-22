@@ -23,6 +23,10 @@ PARAMETERS = {
 
     # Whether to wrap the generated kernels in a PETSc event
     "add_petsc_events": False,
+
+    # Whether the mesh can have hanging facets. If so, each interior facet
+    # integral gives an extra kernel for the facets between cells of different size.
+    "hanging_facets": False,
 }
 
 

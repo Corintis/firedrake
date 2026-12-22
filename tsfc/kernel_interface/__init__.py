@@ -58,7 +58,7 @@ class KernelInterface(metaclass=ABCMeta):
         """Mesh cell size as a GEM expression.  Shape (nvertex, ) in FIAT vertex ordering."""
 
     @abstractmethod
-    def entity_ids(self, domain):
+    def entity_ids(self, domain, restriction):
         """Target indices of entity_number."""
 
     @abstractmethod

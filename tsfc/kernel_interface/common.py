@@ -3,6 +3,7 @@ import operator
 import string
 from functools import cached_property, reduce
 from itertools import chain, product
+from typing import NamedTuple
 import copy
 
 from ufl.algorithms.analysis import extract_base_form_operators, has_type
@@ -98,7 +99,7 @@ class KernelBuilderBase(KernelInterface):
         else:
             return self._cell_sizes[domain][0]
 
-    def entity_ids(self, domain):
+    def entity_ids(self, domain, restriction):
         """Target indices of entity_number."""
         if not hasattr(self, "_entity_ids"):
             raise RuntimeError("Haven't called set_entity_numbers")
@@ -578,7 +579,7 @@ def lower_integral_type(fiat_cell, integral_type):
     dim = fiat_cell.get_dimension()
     if integral_type == 'cell':
         integration_dim = dim
-    elif integral_type in ['exterior_facet', 'interior_facet']:
+    elif integral_type in ['exterior_facet', 'interior_facet', 'interior_facet_hanging']:
         if isinstance(fiat_cell, TensorProductCell):
             raise ValueError(f"{integral_type} integral cannot be used with a TensorProductCell; need to distinguish between vertical and horizontal contributions.")
         integration_dim = dim - 1
@@ -606,6 +607,74 @@ def lower_integral_type(fiat_cell, integral_type):
         entity_ids = list(fiat_cell.get_topology()[integration_dim])
 
     return integration_dim, entity_ids
+
+
+class ChildFacet(NamedTuple):
+    """A child of a facet of a reference cell.
+
+    On a mesh with hanging nodes, a facet of a coarse cell can touch several
+    smaller cells. The coarse facet is then split into children, and each child
+    is the image of the reference facet under ``x -> (x + v) / 2``, where ``v``
+    is a vertex of the reference facet.
+    """
+
+    #: The local number of the facet in the cell.
+    facet: int
+    #: The local number, in the facet, of the vertex that the child contains.
+    child: int
+
+
+def split_entity_id(entity_id: int | ChildFacet) -> tuple[int, int | None]:
+    """Return the local entity number and the child number.
+
+    Parameters
+    ----------
+    entity_id
+        A local entity number, or a child of a facet.
+
+    Returns
+    -------
+    tuple[int, int | None]
+        The local entity number, and the child number or `None` if the entity
+        is not a `ChildFacet`.
+    """
+    if isinstance(entity_id, ChildFacet):
+        return entity_id
+    else:
+        return entity_id, None
+
+
+def child_facets(fiat_cell) -> list[ChildFacet]:
+    """Return the children of all facets of a reference cell.
+
+    Parameters
+    ----------
+    fiat_cell : FIAT.reference_element.Cell
+        The reference cell.
+
+    Returns
+    -------
+    list[ChildFacet]
+        The children, ordered such that child ``c`` of facet ``f`` has index
+        ``f * nchildren + c``.
+    """
+    facet_dim = fiat_cell.get_dimension() - 1
+    return [
+        ChildFacet(facet, child)
+        for facet, vertices in fiat_cell.get_topology()[facet_dim].items()
+        for child in range(len(vertices))
+    ]
+
+
+def ufl_integral_type(integral_type: str) -> str:
+    """Return the UFL integral type of a TSFC integral type.
+
+    UFL does not distinguish between conforming and hanging interior facets.
+    """
+    if integral_type == "interior_facet_hanging":
+        return "interior_facet"
+    else:
+        return integral_type
 
 
 def pick_mode(mode):

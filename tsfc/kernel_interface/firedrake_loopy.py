@@ -14,7 +14,7 @@ import loopy as lp
 from tsfc import kernel_args
 from tsfc.flop_count import count_flops
 from finat.element_factory import as_fiat_cell, create_element
-from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type
+from tsfc.kernel_interface.common import KernelBuilderBase as _KernelBuilderBase, KernelBuilderMixin, get_index_names, check_requirements, prepare_coefficient, prepare_arguments, prepare_constant, lower_integral_type, child_facets
 from tsfc.loopy import generate as generate_loopy
 
 
@@ -301,7 +301,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             if integral_type in ['exterior_facet', 'exterior_facet_vert']:
                 facet = gem.Variable(f'facet_{i}', (1,), dtype=gem.uint_type)
                 self._entity_numbers[domain] = {None: gem.VariableIndex(gem.Indexed(facet, (0,))), }
-            elif integral_type in ['interior_facet', 'interior_facet_vert']:
+            elif integral_type in ['interior_facet', 'interior_facet_hanging', 'interior_facet_vert']:
                 facet = gem.Variable(f'facet_{i}', (2,), dtype=gem.uint_type)
                 self._entity_numbers[domain] = {
                     '+': gem.VariableIndex(gem.Indexed(facet, (0,))),
@@ -311,6 +311,13 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
                 self._entity_numbers[domain] = {'+': 1, '-': 0}
             else:
                 self._entity_numbers[domain] = {None: None}
+
+    def entity_ids(self, domain, restriction):
+        if self._domain_integral_type_map[domain] == 'interior_facet_hanging' and restriction == '-':
+            # The facet of integration is a whole facet of the '+' cell, but only
+            # a child of a larger facet of the '-' cell.
+            return child_facets(as_fiat_cell(domain.ufl_cell()))
+        return super().entity_ids(domain, restriction)
 
     def set_entity_orientations(self, domains):
         """Set entity orientations for each domain.
@@ -328,7 +335,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             if integral_type in ['exterior_facet', 'exterior_facet_vert']:
                 o = gem.Variable(variable_name, (1,), dtype=gem.uint_type)
                 self._entity_orientations[domain] = {None: gem.OrientationVariableIndex(gem.Indexed(o, (0,))), }
-            elif integral_type in ['interior_facet', 'interior_facet_vert']:
+            elif integral_type in ['interior_facet', 'interior_facet_hanging', 'interior_facet_vert']:
                 o = gem.Variable(variable_name, (2,), dtype=gem.uint_type)
                 self._entity_orientations[domain] = {
                     '+': gem.OrientationVariableIndex(gem.Indexed(o, (0,))),
@@ -462,6 +469,8 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
             integral_type = info.domain_integral_type_map[domain]
             if integral_type == "interior_facet":
                 int_dict[domain] = (expr['+'].expression, kernel_args.InteriorFacetKernelArg)
+            elif integral_type == "interior_facet_hanging":
+                int_dict[domain] = (expr['+'].expression, kernel_args.InteriorFacetHangingKernelArg)
             elif integral_type == "interior_facet_vert":
                 int_dict[domain] = (expr['+'].expression, kernel_args.InteriorFacetVertKernelArg)
             else:
@@ -495,7 +504,7 @@ class KernelBuilder(KernelBuilderBase, KernelBuilderMixin):
         int_dict = {}
         for domain, expr in self._entity_orientations.items():
             integral_type = info.domain_integral_type_map[domain]
-            int_dict[domain] = (expr['+'].expression, kernel_args.OrientationsInteriorFacetKernelArg) if integral_type in ["interior_facet", "interior_facet_vert", "interior_facet_horiz"] else (None, None)
+            int_dict[domain] = (expr['+'].expression, kernel_args.OrientationsInteriorFacetKernelArg) if integral_type in ["interior_facet", "interior_facet_hanging", "interior_facet_vert", "interior_facet_horiz"] else (None, None)
         active_domain_numbers_orientations_interior_facet, args_ = self.make_active_domain_numbers(
             int_dict,
             active_variables,
