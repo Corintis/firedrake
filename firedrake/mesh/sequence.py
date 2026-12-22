@@ -205,6 +205,11 @@ class MeshSequenceTopology:
         m = self.unique()
         return m.extruded
 
+    @cached_property
+    def has_hanging_facets(self) -> bool:
+        """Whether any component mesh can have facets between cells of different size."""
+        return any(m.has_hanging_facets for m in self._meshes)
+
     def unique(self):
         """Return a single component or raise exception."""
         if len(set(self._meshes)) > 1:

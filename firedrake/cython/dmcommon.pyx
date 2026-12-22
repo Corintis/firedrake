@@ -31,6 +31,8 @@ include "petschdr.pxi"
 
 FACE_SETS_LABEL = "Face Sets"
 CELL_SETS_LABEL = "Cell Sets"
+HANGING_FACETS_LABEL = "hanging_facets"
+QUAD_ORIENTATION_LABEL = "firedrake_quad_orientation"
 
 
 class DistributedMeshOverlapType(enum.Enum):
@@ -555,6 +557,164 @@ def local_facet_number(mesh, facet_type):
                     break
 
     return facet_number
+
+
+def local_hanging_facet_number(mesh: "MeshTopology") -> np.ndarray:
+    """Return the local facet numbers on both sides of the hanging facets.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The mesh topology.
+
+    Returns
+    -------
+    numpy.ndarray
+        Array with one row per hanging facet. The first column has the local
+        number of the facet in the fine cell. The second column has
+        ``facet * nchildren + child``, where ``facet`` is the local number of
+        the parent facet in the coarse cell, and ``child`` is the local number,
+        in this parent facet, of the vertex that the hanging facet contains.
+        Rows of ghost facets without two local cells are zero.
+    """
+    cdef:
+        PETSc.DM plex = mesh.topology_dm
+        PETSc.Section cell_numbering, facet_numbering
+        const PetscInt[:, ::1] cell_closure
+        const PetscInt[:, ::1] facet_vertices
+        PetscInt facet, parent, ncells, fine, coarse, row, facet_start
+        PetscInt fi, fine_facet, coarse_facet, child, nfacets, nchildren, k, ci
+        PetscInt nclosure
+        PetscInt *closure = NULL
+        const PetscInt *cells = NULL
+
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    facet_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_hanging")
+    facets = mesh._entity_dm_indices("interior_facet_hanging")
+    cell_closure = np.ascontiguousarray(mesh.cell_closure)
+
+    topology = as_fiat_cell(mesh.ufl_cell()).get_topology()
+    tdim = mesh.dimension
+    facet_start = sum(len(topology[d]) for d in range(tdim-1))
+    facet_vertices = np.asarray(
+        [topology[tdim-1][f] for f in sorted(topology[tdim-1])], dtype=IntType
+    )
+    nfacets = facet_vertices.shape[0]
+    nchildren = facet_vertices.shape[1]
+
+    facet_number = np.zeros((len(facets), 2), dtype=np.uintc)
+    for facet in facets:
+        CHKERR(DMPlexGetSupportSize(plex.dm, facet, &ncells))
+        if ncells != 2:
+            continue
+        CHKERR(DMPlexGetSupport(plex.dm, facet, &cells))
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, cells[0], &fine))
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, cells[1], &coarse))
+        CHKERR(PetscSectionGetOffset(facet_numbering.sec, facet, &row))
+        CHKERR(DMPlexGetTreeParent(plex.dm, facet, &parent, NULL))
+
+        fine_facet = coarse_facet = child = -1
+        for fi in range(nfacets):
+            if cell_closure[fine, facet_start+fi] == facet:
+                fine_facet = fi
+            if cell_closure[coarse, facet_start+fi] == parent:
+                coarse_facet = fi
+        assert fine_facet != -1 and coarse_facet != -1
+
+        # Exactly one vertex of the parent facet is also a vertex of the child
+        get_transitive_closure(plex.dm, facet, PETSC_TRUE, &nclosure, &closure)
+        for k in range(nchildren):
+            for ci in range(nclosure):
+                if closure[2*ci] == cell_closure[coarse, facet_vertices[coarse_facet, k]]:
+                    assert child == -1
+                    child = k
+        assert child != -1
+
+        facet_number[row, 0] = fine_facet
+        facet_number[row, 1] = coarse_facet*nchildren + child
+
+    if closure != NULL:
+        restore_transitive_closure(plex.dm, 0, PETSC_TRUE, &nclosure, &closure)
+    return facet_number
+
+
+def local_hanging_facet_orientation(mesh: "MeshTopology") -> np.ndarray:
+    """Return the facet orientations on both sides of the hanging facets.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The topology of a hexahedral mesh.
+
+    Returns
+    -------
+    numpy.ndarray
+        Array with one row per hanging facet. The columns have the orientation
+        of the facet relative to the fine cell and to the coarse cell. In the
+        coarse cell, the axes of the facet are the axes of its parent facet.
+        Rows of ghost facets without two local cells are zero.
+    """
+    cdef:
+        PETSc.DM plex = mesh.topology_dm
+        PETSc.Section cell_numbering, facet_numbering
+        const PetscInt[:, ::1] cell_closure
+        const PetscInt[:, ::1] facet_edges
+        const PetscInt[:, ::1] orientations
+        PetscInt facet, ncells, fine, coarse, row, edge_start, facet_start
+        PetscInt fine_facet, coarse_facet, i, j, edge_parent
+        PetscInt[4] fiat_cone
+        PetscInt[4] plex_cone
+        PetscInt[4] plex_cone_copy
+        const PetscInt *cells = NULL
+        const PetscInt *cone = NULL
+
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    facet_numbering = mesh._dm_to_entity_numbering_sec("interior_facet_hanging")
+    facets = mesh._entity_dm_indices("interior_facet_hanging")
+    cell_closure = np.ascontiguousarray(mesh.cell_closure)
+    orientations = np.ascontiguousarray(mesh.entity_orientations)
+    facet_number = local_hanging_facet_number(mesh)
+
+    fiat_cell = as_fiat_cell(mesh.ufl_cell())
+    topology = fiat_cell.get_topology()
+    edge_start = len(topology[0])
+    facet_start = edge_start + len(topology[1])
+    facet_edges = np.asarray(fiat_cell.connectivity[(2, 1)], dtype=IntType)
+    nchildren = len(topology[2][0])
+
+    facet_orientation = np.zeros((len(facets), 2), dtype=IntType)
+    for facet in facets:
+        CHKERR(DMPlexGetSupportSize(plex.dm, facet, &ncells))
+        if ncells != 2:
+            continue
+        CHKERR(DMPlexGetSupport(plex.dm, facet, &cells))
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, cells[0], &fine))
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, cells[1], &coarse))
+        CHKERR(PetscSectionGetOffset(facet_numbering.sec, facet, &row))
+        fine_facet = facet_number[row, 0]
+        coarse_facet = facet_number[row, 1] // nchildren
+
+        # Make the cone that the facet would have if the coarse cell was
+        # refined. Two edges of the facet are children of edges of the parent
+        # facet. This gives their positions, and also the positions of the
+        # edges opposite to them.
+        CHKERR(DMPlexGetCone(plex.dm, facet, &cone))
+        _reorder_plex_cone(plex, facet, cone, plex_cone)
+        for i in range(4):
+            fiat_cone[i] = -1
+        for i in range(4):
+            CHKERR(DMPlexGetTreeParent(plex.dm, plex_cone[i], &edge_parent, NULL))
+            for j in range(4):
+                if cell_closure[coarse, edge_start+facet_edges[coarse_facet, j]] == edge_parent:
+                    fiat_cone[j] = plex_cone[i]
+                    fiat_cone[j ^ 1] = plex_cone[i ^ 1]
+        for i in range(4):
+            assert fiat_cone[i] != -1
+
+        facet_orientation[row, 0] = orientations[fine, facet_start+fine_facet]
+        facet_orientation[row, 1] = _compute_orientation_interval_tensor_product(
+            fiat_cone, plex_cone, plex_cone_copy, 2)
+    return facet_orientation
 
 
 cdef inline PetscInt _reorder_plex_cone(PETSc.DM dm,
@@ -1340,6 +1500,74 @@ def cell_closures_and_perms_quad(mesh, const PetscInt[::1] cell_orientations):
     return np.asarray(cell_closure), np.asarray(closure_perms)
 
 
+def label_quad_orientations(mesh: "MeshTopology", closure_perms: np.ndarray) -> None:
+    """Store the orientation of each quadrilateral cell in a label.
+
+    The label value is the position, among the vertices of the DMPlex closure
+    of the cell, of the first vertex of the oriented cell. This value stays
+    correct for the children of the cell in a forest of octrees, because PETSc
+    gives the cones of a cell and of its children the same directions.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The topology of a quadrilateral mesh.
+    closure_perms : numpy.ndarray
+        The permutations returned by `cell_closures_and_perms_quad`.
+    """
+    cdef:
+        PETSc.DM dm = mesh.topology_dm
+        PetscInt c, cStart, cEnd
+        DMLabel label
+        const PetscInt[:, :] perms = closure_perms
+
+    dm.createLabel(QUAD_ORIENTATION_LABEL)
+    CHKERR(DMGetLabel(dm.dm, QUAD_ORIENTATION_LABEL.encode(), &label))
+    get_height_stratum(dm.dm, 0, &cStart, &cEnd)
+    for c in range(cStart, cEnd):
+        CHKERR(DMLabelSetValue(label, c, perms[c, 0]))
+
+
+def quad_orientations_from_label(mesh: "MeshTopology") -> np.ndarray:
+    """Return the cell orientations that `label_quad_orientations` stored.
+
+    Parameters
+    ----------
+    mesh : firedrake.mesh.topology.MeshTopology
+        The topology of a quadrilateral mesh.
+
+    Returns
+    -------
+    numpy.ndarray
+        The global number of the first vertex of each cell, in the form that
+        `cell_closures_and_perms_quad` expects.
+    """
+    cdef:
+        PETSc.DM dm = mesh.topology_dm
+        PETSc.Section cell_numbering, vertex_numbering
+        PetscInt c, cStart, cEnd, cell, vertex, position, nclosure
+        PetscInt *closure = NULL
+        DMLabel label
+        PetscInt[::1] cell_orientations
+
+    cell_numbering = mesh._dm_to_entity_numbering_sec("cell")
+    vertex_numbering = mesh._global_old_to_new_vertex_numbering
+    CHKERR(DMGetLabel(dm.dm, QUAD_ORIENTATION_LABEL.encode(), &label))
+    get_height_stratum(dm.dm, 0, &cStart, &cEnd)
+    cell_orientations = np.empty(cEnd - cStart, dtype=IntType)
+    for c in range(cStart, cEnd):
+        CHKERR(DMLabelGetValue(label, c, &position))
+        assert 0 <= position < 4
+        # The closure of a quadrilateral is 1 cell, 4 edges, then 4 vertices
+        get_transitive_closure(dm.dm, c, PETSC_TRUE, &nclosure, &closure)
+        CHKERR(PetscSectionGetOffset(vertex_numbering.sec, closure[2*(5+position)], &vertex))
+        CHKERR(PetscSectionGetOffset(cell_numbering.sec, c, &cell))
+        cell_orientations[cell] = cabs(vertex)
+    if closure != NULL:
+        restore_transitive_closure(dm.dm, 0, PETSC_TRUE, &nclosure, &closure)
+    return np.asarray(cell_orientations)
+
+
 cdef inline PetscInt _fact(PetscInt m):
     """Compute the integer factorial.
 
@@ -1868,13 +2096,19 @@ def label_facets(PETSc.DM plex):
 
     Facets on the boundary are marked with "exterior_facets" while all
     others are marked with "interior_facets".
+
+    If the plex has hanging nodes then the facets between cells of different
+    size are marked with "hanging_facets" instead. Such a facet is a whole
+    facet of the fine cell, and its tree parent is a facet of the coarse cell.
+    The parent has no label because its children cover it.
     """
     cdef:
-        PetscInt tdim, fStart, fEnd, facet, pStart, pEnd
+        PetscInt tdim, fStart, fEnd, facet, pStart, pEnd, parent, nchildren
         char *ext_label = <char *>"exterior_facets"
         char *int_label = <char *>"interior_facets"
-        DMLabel lbl_ext, lbl_int
+        DMLabel lbl_ext, lbl_int, lbl_hanging = NULL
         PetscBool has_point
+        PETSc.PetscSection parent_section = NULL
 
     tdim = get_topological_dimension(plex)
     if tdim == 0:
@@ -1887,6 +2121,12 @@ def label_facets(PETSc.DM plex):
     get_chart(plex.dm, &pStart, &pEnd)
     CHKERR(DMGetLabel(plex.dm, ext_label, &lbl_ext))
 
+    CHKERR(DMPlexGetTree(plex.dm, &parent_section, NULL, NULL, NULL, NULL))
+    if parent_section != NULL:
+        plex.removeLabel(HANGING_FACETS_LABEL)
+        plex.createLabel(HANGING_FACETS_LABEL)
+        CHKERR(DMGetLabel(plex.dm, HANGING_FACETS_LABEL.encode(), &lbl_hanging))
+
     # Mark boundaries as exterior_facets
     plex.markBoundaryFaces(ext_label)
 
@@ -1896,6 +2136,14 @@ def label_facets(PETSc.DM plex):
         CHKERR(DMLabelHasPoint(lbl_ext, facet, &has_point))
         # Not marked, must be interior
         if not has_point:
+            if lbl_hanging != NULL:
+                CHKERR(DMPlexGetTreeParent(plex.dm, facet, &parent, NULL))
+                if parent != facet:
+                    CHKERR(DMLabelSetValue(lbl_hanging, facet, 1))
+                    continue
+                CHKERR(DMPlexGetTreeChildren(plex.dm, facet, &nchildren, NULL))
+                if nchildren > 0:
+                    continue
             CHKERR(DMLabelSetValue(lbl_int, facet, 1))
     CHKERR(DMLabelDestroyIndex(lbl_ext))
 
@@ -2424,6 +2672,8 @@ def facets_with_label(mesh, label_name):
 
     plex = mesh.topology_dm
     CHKERR(DMGetLabel(plex.dm, label_name.encode(), &label))
+    if label == NULL:
+        raise ValueError(f"The mesh does not have the label '{label_name}'")
 
     # Create a temporary index for the facet label, this enables membership testing
     pStart, pEnd = plex.getChart()
@@ -2465,8 +2715,15 @@ def validate_mesh(PETSc.DM dm):
         PetscInt  nclosure, nseen
         PetscInt *closure = NULL
         PetscBT   seen = NULL
+        PETSc.PetscSection parent_section = NULL
 
     from mpi4py import MPI
+
+    # On a mesh with hanging nodes, the ghost points can include points of a
+    # coarse cell that is not local. No cell reaches these points.
+    CHKERR(DMPlexGetTree(dm.dm, &parent_section, NULL, NULL, NULL, NULL))
+    if parent_section != NULL:
+        return
 
     get_chart(dm.dm, &pStart, &pEnd)
     get_height_stratum(dm.dm, 0, &cStart, &cEnd)
@@ -2548,6 +2805,13 @@ def compute_dm_renumbering(
                 PetscBTSet(seen_points, point)
                 ordering_view[ptr] = point
                 ptr += 1
+
+    # On a mesh with hanging nodes, some ghost points are not in the closure of
+    # any cell (see validate_mesh)
+    for point in range(nPoints_c):
+        if not PetscBTLookup(seen_points, point):
+            ordering_view[ptr] = point
+            ptr += 1
 
     assert ptr == nPoints_c
 

@@ -23,6 +23,11 @@ PARAMETERS = {
 
     # Whether to wrap the generated kernels in a PETSc event
     "add_petsc_events": False,
+
+    # The numbers of the domains of the form that can have hanging facets. Each
+    # interior facet integral over such a domain gives an extra kernel for the
+    # facets between cells of different size.
+    "hanging_facet_domains": (),
 }
 
 

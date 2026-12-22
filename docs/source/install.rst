@@ -503,6 +503,18 @@ To install Firedrake with SLEPc support you should:
 
       $ pip install --no-binary h5py 'firedrake[check,slepc]'
 
+p4est
+~~~~~
+
+Firedrake uses p4est to refine quadrilateral and hexahedral meshes locally with
+hanging nodes (see :func:`~.OctreeMesh`). To install Firedrake with p4est support,
+pass ``--download-p4est`` when running PETSc ``configure``
+(see :ref:`Installing PETSc<install_petsc>`):
+
+.. code-block:: console
+
+   $ python3 ../firedrake-configure --show-petsc-configure-options | xargs -L1 ./configure --download-p4est
+
 VTK
 ~~~
 

@@ -923,6 +923,8 @@ class CheckpointFile:
 
     @PETSc.Log.EventDecorator("SaveMeshTopology")
     def _save_mesh_topology(self, tmesh):
+        if tmesh.has_hanging_facets:
+            raise NotImplementedError("Can not save a mesh with hanging nodes")
         # -- Save DMPlex --
         if isinstance(tmesh, ExtrudedMeshTopology):
             topology_dm = tmesh._base_mesh.topology_dm

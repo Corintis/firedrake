@@ -97,15 +97,29 @@ def compile_form(form, prefix="form", parameters=None, dont_split_numbers=(), di
 
     validate_domains(form_data.preprocessed_form)
 
+    all_meshes = extract_domains(form)
+    hanging_domains = [all_meshes[i] for i in (parameters or {}).get("hanging_facet_domains", ())]
+
     # Create local kernels.
     kernels = []
     for integral_data in form_data.integral_data:
         start = time.time()
         if integral_data.integrals:
-            kernel = compile_integral(integral_data, form_data, prefix, parameters,
-                                      diagonal=diagonal, return_increments=return_increments)
-            if kernel is not None:
-                kernels.append(kernel)
+            integral_types = [integral_data.integral_type]
+            if any(
+                domain in hanging_domains and type_ == "interior_facet"
+                for domain, type_ in integral_data.domain_integral_type_map.items()
+                if domain is not integral_data.domain
+            ):
+                raise NotImplementedError("Integrals over hanging facets cannot involve several meshes")
+            if integral_data.domain in hanging_domains and integral_data.integral_type == "interior_facet":
+                integral_types.append("interior_facet_hanging")
+            for integral_type in integral_types:
+                kernel = compile_integral(integral_data, form_data, prefix, parameters,
+                                          integral_type=integral_type, diagonal=diagonal,
+                                          return_increments=return_increments)
+                if kernel is not None:
+                    kernels.append(kernel)
         logger.info(f"compile_integral finished in {time.time() - start:g} seconds.")
 
     logger.info(f"TSFC finished in {time.time() - cpu_time:g} seconds.")
@@ -133,8 +147,8 @@ def make_kernel_builder(integral_data_info: TSFCIntegralDataInfo,
     return builder
 
 
-def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=False,
-                     return_increments=True):
+def compile_integral(integral_data, form_data, prefix, parameters, *, integral_type: str | None = None,
+                     diagonal=False, return_increments=True):
     r"""
     Compile a UFL integral into an assembly kernel.
 
@@ -148,6 +162,8 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=F
         Kernel name will start with this string.
     parameters : dict
         Parameters object.
+    integral_type
+        TSFC integral type of the kernel. Defaults to the UFL integral type.
     diagonal : bool
         Are we building a kernel for the diagonal of a rank-2 element tensor?
 
@@ -157,7 +173,8 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=F
         A kernel constructed by the kernel interface.
     """
     parameters = preprocess_parameters(parameters)
-    integral_type = integral_data.integral_type
+    if integral_type is None:
+        integral_type = integral_data.integral_type
     arguments = form_data.preprocessed_form.arguments()
     if integral_type.startswith("interior_facet") and diagonal and any(a.function_space().finat_element.is_dg() for a in arguments):
         raise NotImplementedError("Sorry, we can't assemble the diagonal of a form for interior facet integrals")
@@ -180,12 +197,19 @@ def compile_integral(integral_data, form_data, prefix, parameters, *, diagonal=F
     all_meshes = extract_domains(form_data.original_form)
     domain_number = all_meshes.index(mesh)
 
+    domain_integral_type_map = {m: integral_data.domain_integral_type_map.get(m, None) for m in all_meshes}
+    domain_integral_type_map[mesh] = integral_type
+    if integral_type == "interior_facet_hanging" and any(
+        type_ is not None for m, type_ in domain_integral_type_map.items() if m is not mesh
+    ):
+        raise NotImplementedError("Integrals over hanging facets cannot involve several meshes")
+
     integral_data_info = TSFCIntegralDataInfo(
         domain=integral_data.domain,
-        integral_type=integral_data.integral_type,
+        integral_type=integral_type,
         subdomain_id=integral_data.subdomain_id,
         domain_number=domain_number,
-        domain_integral_type_map={mesh: integral_data.domain_integral_type_map.get(mesh, None) for mesh in all_meshes},
+        domain_integral_type_map=domain_integral_type_map,
         arguments=arguments,
         coefficients=coefficients,
         coefficient_split=coefficient_split,

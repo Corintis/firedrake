@@ -54,6 +54,10 @@ class InteriorFacetKernelArg(KernelArg):
     ...
 
 
+class InteriorFacetHangingKernelArg(KernelArg):
+    ...
+
+
 class ExteriorFacetVertKernelArg(KernelArg):
     ...
 

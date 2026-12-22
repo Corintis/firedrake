@@ -150,7 +150,8 @@ from firedrake.mesh import (
     SubDomainData, UNMARKED, DistributedMeshOverlapType,
     DEFAULT_MESH_NAME, MeshGeometry, MeshTopology,
     AbstractMeshTopology, ExtrudedMeshTopology, Submesh,
-    VertexOnlyMeshTopology, MeshSequenceGeometry, MeshSequenceTopology
+    VertexOnlyMeshTopology, MeshSequenceGeometry, MeshSequenceTopology,
+    OctreeMesh
 )
 __all__ += [
     "Mesh", "ExtrudedMesh", "VertexOnlyMesh", "RelabeledMesh",
@@ -158,6 +159,7 @@ __all__ += [
     "DEFAULT_MESH_NAME", "MeshGeometry", "MeshTopology",
     "AbstractMeshTopology", "ExtrudedMeshTopology", "Submesh",
     "VertexOnlyMeshTopology", "MeshSequenceGeometry", "MeshSequenceTopology",
+    "OctreeMesh",
 ]
 
 from firedrake.mg import (

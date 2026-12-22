@@ -12,11 +12,11 @@ import numpy
 import ufl
 from FIAT.orientation_utils import Orientation as FIATOrientation
 from FIAT.reference_element import UFCHexahedron, UFCQuadrilateral, UFCSimplex, make_affine_mapping
-from FIAT.reference_element import TensorProductCell
+from FIAT.reference_element import Cell, TensorProductCell
 from finat.physically_mapped import PhysicalGeometry
 from finat.finiteelementbase import FiniteElementBase
 from finat.point_set import PointSet, PointSingleton
-from finat.point_set import AbstractPointSet, UnknownPointSet
+from finat.point_set import AbstractPointSet, TensorPointSet, UnknownPointSet
 from finat.quadrature import make_quadrature
 from finat.element_factory import as_fiat_cell, create_element
 from gem.node import traversal
@@ -104,15 +104,18 @@ class ContextBase(ProxyKernelInterface):
         Parameters
         ----------
         callback : collections.abc.Callable
-            A function to be called with an entity number that generates code for that entity.
+            A function to be called with an entity number, or with a
+            `~tsfc.kernel_interface.common.ChildFacet`, that generates code
+            for that entity.
         restriction : str | None
             Restriction of the modified terminal, used for entity selection.
         """
-        if len(self.entity_ids(domain)) == 1:
-            return callback(self.entity_ids(domain)[0])
+        entity_ids = self.entity_ids(domain, restriction)
+        if len(entity_ids) == 1:
+            return callback(entity_ids[0])
         else:
             f = self.entity_number(domain, restriction)
-            return gem.select_expression(list(map(callback, self.entity_ids(domain))), f)
+            return gem.select_expression(list(map(callback, entity_ids)), f)
 
     argument_multiindices = ()
 
@@ -158,12 +161,79 @@ class ContextBase(ProxyKernelInterface):
                 if isinstance(c, cell_type) and it in integral_types:
                     return True
             return False
-        if _any(UFCHexahedron, ['exterior_facet', 'interior_facet']):
+        if _any(UFCHexahedron, ['exterior_facet', 'interior_facet', 'interior_facet_hanging']):
             return True
-        elif _any(UFCQuadrilateral, ['exterior_facet', 'interior_facet']) and _any(UFCSimplex, ['cell', 'exterior_facet', 'interior_facet']):
+        elif _any(UFCQuadrilateral, ['exterior_facet', 'interior_facet', 'interior_facet_hanging']) and _any(UFCSimplex, ['cell', 'exterior_facet', 'interior_facet']):
             return True
         else:
             return False
+
+
+class ChildPointSet(PointSet):
+    """The image of a point set on a child of a facet.
+
+    The points keep the indices of the original point set, so that a
+    tabulation on the child has the same quadrature indices as a tabulation on
+    the whole facet.
+
+    Parameters
+    ----------
+    points : numpy.ndarray
+        The points on the child, with shape (number of points, dimension).
+    indices : tuple[gem.Index, ...]
+        The indices of the original point set.
+    """
+
+    def __init__(self, points: numpy.ndarray, indices: tuple[gem.Index, ...]):
+        super().__init__(points)
+        self.indices = indices
+
+
+def child_vertex(cell: Cell, integration_dim: int, child: int) -> numpy.ndarray:
+    """Return the vertex of the reference facet that a child contains.
+
+    Parameters
+    ----------
+    cell
+        The reference cell.
+    integration_dim
+        The dimension of the facet.
+    child
+        The local number, in the facet, of the vertex.
+
+    Returns
+    -------
+    numpy.ndarray
+        The coordinates of the vertex in the reference facet.
+    """
+    return numpy.asarray(cell.construct_subelement(integration_dim).get_vertices()[child])
+
+
+def child_point_set(point_set: AbstractPointSet, vertex: numpy.ndarray) -> AbstractPointSet:
+    """Map points from the reference facet to one of its children.
+
+    Parameters
+    ----------
+    point_set
+        The points on the reference facet.
+    vertex
+        The vertex of the reference facet that the child contains.
+
+    Returns
+    -------
+    AbstractPointSet
+        The points ``(x + vertex) / 2``. A tensor product point set stays a
+        tensor product, so that sum factorisation remains possible.
+    """
+    if isinstance(point_set, TensorPointSet):
+        factors = []
+        offset = 0
+        for factor in point_set.factors:
+            factors.append(child_point_set(factor, vertex[offset:offset+factor.dimension]))
+            offset += factor.dimension
+        return TensorPointSet(factors)
+    else:
+        return ChildPointSet((point_set.points + vertex) / 2, point_set.indices)
 
 
 class CellKernelInterface(ProxyKernelInterface):
@@ -173,7 +243,8 @@ class CellKernelInterface(ProxyKernelInterface):
         super().__init__(wrapee)
         self._domain = domain
 
-    def entity_ids(self, domain):
+    def entity_ids(self, domain: ufl.AbstractDomain, restriction: str | None) -> tuple[int]:
+        """Return the only cell of the reference cell."""
         if domain is not self._domain:
             raise ValueError(f"{domain} != {self._domain}")
         return (0,)
@@ -520,10 +591,16 @@ class PointSetContext(ContextBase):
         try:
             return self._basis_evaluation_cache[key]
         except KeyError:
+            entity, child = common.split_entity_id(entity_id)
+            if child is None:
+                point_set = self.point_set
+            else:
+                point_set = child_point_set(
+                    self.point_set, child_vertex(self.fiat_cell, self.integration_dim, child))
             val = finat_element.basis_evaluation(
                 mt.local_derivatives,
-                self.point_set,
-                (self.integration_dim, entity_id),
+                point_set,
+                (self.integration_dim, entity),
                 coordinate_mapping=CoordinateMapping(mt, self),
             )
             return self._basis_evaluation_cache.setdefault(key, val)
@@ -539,9 +616,12 @@ class GemPointContext(ContextBase):
     )
 
     def basis_evaluation(self, finat_element, mt, entity_id):
+        entity, child = common.split_entity_id(entity_id)
+        if child is not None:
+            raise NotImplementedError("Cannot evaluate at arbitrary points of a hanging facet")
         return finat_element.point_evaluation(mt.local_derivatives,
                                               self.point_expr,
-                                              (self.integration_dim, entity_id),
+                                              (self.integration_dim, entity),
                                               CoordinateMapping(mt, self))
 
 
@@ -730,7 +810,7 @@ class Translator(DAGTraverser):
         if integral_type == "cell":
             raise ValueError("Can't take FacetAvg in cell integral")
         integrand, = o.ufl_operands
-        measure = ufl.Measure(integral_type, domain=domain)
+        measure = ufl.Measure(common.ufl_integral_type(integral_type), domain=domain)
         integrand, degree, argument_multiindices = entity_avg(integrand / FacetArea(domain), measure, self.context.argument_multiindices)
 
         config = {name: getattr(self.context, name)
@@ -809,7 +889,12 @@ def translate_cell_facet_jacobian(terminal, mt, ctx):
     assert facet_dim != cell.get_dimension()
 
     def callback(entity_id):
-        return gem.Literal(make_cell_facet_jacobian(cell, facet_dim, entity_id))
+        facet, child = common.split_entity_id(entity_id)
+        jacobian = make_cell_facet_jacobian(cell, facet_dim, facet)
+        if child is not None:
+            # The map from the reference facet to a child halves each length.
+            jacobian = jacobian / 2
+        return gem.Literal(jacobian)
     return ctx.entity_selector(callback, extract_unique_domain(terminal), mt.restriction)
 
 
@@ -835,7 +920,8 @@ def translate_reference_normal(terminal, mt, ctx):
     domain = extract_unique_domain(terminal)
     fiat_cell = as_fiat_cell(domain.ufl_cell())
 
-    def callback(facet_i):
+    def callback(entity_id):
+        facet_i, _ = common.split_entity_id(entity_id)
         n = fiat_cell.compute_reference_normal(ctx.integration_dim, facet_i)
         return gem.Literal(n)
     return ctx.entity_selector(callback, domain, mt.restriction)
@@ -867,8 +953,12 @@ def translate_cell_coordinate(terminal, mt, ctx):
     point_shape = tuple(index.extent for index in ps.indices)
 
     def callback(entity_id):
-        t = ctx.fiat_cell.get_entity_transform(ctx.integration_dim, entity_id)
-        data = numpy.asarray(list(map(t, ps.points)))
+        entity, child = common.split_entity_id(entity_id)
+        t = ctx.fiat_cell.get_entity_transform(ctx.integration_dim, entity)
+        points = ps.points
+        if child is not None:
+            points = (points + child_vertex(ctx.fiat_cell, ctx.integration_dim, child)) / 2
+        data = numpy.asarray(list(map(t, points)))
         return gem.Literal(data.reshape(point_shape + data.shape[1:]))
 
     return gem.partial_indexed(ctx.entity_selector(callback, extract_unique_domain(terminal), mt.restriction),
@@ -915,7 +1005,7 @@ def translate_facetarea(terminal, mt, ctx):
     domain = extract_unique_domain(terminal)
     integral_type = ctx.domain_integral_type_map[domain]
     assert integral_type != 'cell'
-    integrand, degree = one_times(ufl.Measure(integral_type, domain=domain))
+    integrand, degree = one_times(ufl.Measure(common.ufl_integral_type(integral_type), domain=domain))
 
     config = {name: getattr(ctx, name)
               for name in ["ufl_cell", "integration_dim", "scalar_type",
@@ -1066,7 +1156,8 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
 
     # Collect FInAT tabulation for all entities
     per_derivative = collections.defaultdict(list)
-    for entity_id in ctx.entity_ids(domain):
+    entity_ids = ctx.entity_ids(domain, mt.restriction)
+    for entity_id in entity_ids:
         finat_dict = ctx.basis_evaluation(element, mt, entity_id)
         for alpha, table in finat_dict.items():
             # Filter out irrelevant derivatives
@@ -1078,7 +1169,7 @@ def translate_ufl_element(ufl_element: finat.ufl.FiniteElementBase,
                 per_derivative[alpha].append(table)
 
     # Merge entity tabulations for each derivative
-    if len(ctx.entity_ids(domain)) == 1:
+    if len(entity_ids) == 1:
         def take_singleton(xs):
             x, = xs  # asserts singleton
             return x

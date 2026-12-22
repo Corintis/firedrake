@@ -287,6 +287,8 @@ def par_loop(kernel, measure, args, kernel_kwargs=None, **kwargs):
                     packed_args.append(func.dat[loop_index])
 
         else:
+            if measure.integral_type() == "interior_facet" and mesh.topology.has_hanging_facets:
+                raise NotImplementedError("par_loop does not support interior facets on meshes with hanging nodes")
             loop_index = mesh.iter(measure.integral_type(), measure.subdomain_id())
             packed_args = []
             for func, _ in args.values():

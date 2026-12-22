@@ -103,7 +103,7 @@ def _skip_test_dependency(dependency):
         except ImportError:
             return skip
 
-    elif dependency in ("mumps", "hypre", "exodusii", "cgns", "triangle", "tetgen"):
+    elif dependency in ("mumps", "hypre", "exodusii", "cgns", "triangle", "tetgen", "p4est"):
         return dependency not in get_external_packages()
 
     else:
@@ -117,6 +117,7 @@ dependency_skip_markers_and_reasons = (
     ("cgns", "skipcgns", "CGNS not installed with PETSc"),
     ("triangle", "skiptriangle", "Triangle not installed with PETSc"),
     ("tetgen", "skiptetgen", "TetGen not installed with PETSc"),
+    ("p4est", "skipp4est", "p4est not installed with PETSc"),
     ("slepc", "skipslepc", "SLEPc is not installed"),
     ("pytorch", "skiptorch", "PyTorch is not installed"),
     ("jax", "skipjax", "JAX is not installed"),
@@ -158,6 +159,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "skiptetgen: mark as skipped unless TetGen is installed"
+    )
+    config.addinivalue_line(
+        "markers",
+        "skipp4est: mark as skipped unless p4est is installed"
     )
     config.addinivalue_line(
         "markers",

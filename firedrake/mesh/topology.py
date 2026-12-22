@@ -265,6 +265,9 @@ class AbstractMeshTopology(abc.ABC):
     variable_layers = False
     """No variable layers on unstructured mesh"""
 
+    has_hanging_facets = False
+    """Whether the mesh can have facets between cells of different size"""
+
     @property
     @abc.abstractmethod
     def dimension(self):
@@ -460,6 +463,10 @@ class AbstractMeshTopology(abc.ABC):
                     numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
                     label = self.facet_label
 
+            case "interior_facet_hanging":
+                numbering_sec = self._dm_to_entity_numbering_sec(stratum=self.dimension-1)
+                label = self.facet_label
+
             case "exterior_facet_top" | "exterior_facet_bottom" | "interior_facet_horiz":
                 numbering_sec = self._dm_to_entity_numbering_sec("facet_horiz")
                 label = self.facet_horiz_label
@@ -487,7 +494,16 @@ class AbstractMeshTopology(abc.ABC):
 
     @cached_property_until_topology_changes
     def interior_facets(self):
+        """Return the interior facets between cells of the same size.
+
+        `interior_facets_hanging` has the other interior facets.
+        """
         return self._entity_axes("interior_facet")
+
+    @cached_property_until_topology_changes
+    def interior_facets_hanging(self) -> op3.IndexedAxisTree:
+        """Return the interior facets between cells of different size."""
+        return self._entity_axes("interior_facet_hanging")
 
     @cached_property_until_topology_changes
     def facets(self):
@@ -595,6 +611,9 @@ class AbstractMeshTopology(abc.ABC):
 
             case "interior_facet":
                 return dmcommon.facets_with_label(self, "interior_facets")
+
+            case "interior_facet_hanging":
+                return dmcommon.facets_with_label(self, dmcommon.HANGING_FACETS_LABEL)
 
             case "exterior_facet_vert":
                 # Consider extruding the following interval mesh:
@@ -845,6 +864,16 @@ class AbstractMeshTopology(abc.ABC):
         return op3.Dat(axis_tree, data=local_facet_index.flatten())
 
     @cached_property
+    def interior_facet_hanging_local_facet_indices(self) -> op3.Dat:
+        """Return the local facet numbers of the hanging facets.
+
+        See `firedrake.cython.dmcommon.local_hanging_facet_number`.
+        """
+        local_facet_index = dmcommon.local_hanging_facet_number(self)
+        axis_tree = op3.AxisTree.from_iterable([self.interior_facets_hanging.as_axis(), 2])
+        return op3.Dat(axis_tree, data=local_facet_index.flatten())
+
+    @cached_property
     def exterior_facet_vert_local_facet_indices(self) -> op3.Dat:
         local_facet_index = dmcommon.local_facet_number(self, "exterior_vert")
         axis_tree = op3.AxisTree.from_iterable([self.exterior_facets_vert.as_axis(), 1])
@@ -895,6 +924,12 @@ class AbstractMeshTopology(abc.ABC):
     @cached_property
     def _interior_facet_local_orientation_dat(self) -> op3.Dat:
         return self._local_facet_orientation_dat("interior")
+
+    @cached_property
+    def _interior_facet_hanging_local_orientation_dat(self) -> op3.Dat:
+        orientations = dmcommon.local_hanging_facet_orientation(self)
+        axis_tree = op3.AxisTree.from_iterable([self.interior_facets_hanging.as_axis(), 2])
+        return op3.Dat(axis_tree, data=orientations.astype(gem.uint_type).flatten())
 
     # TODO: make a standalone function
     def _local_facet_orientation_dat(self, facet_type: Literal["exterior", "interior"]) -> op3.Dat:
@@ -1062,6 +1097,11 @@ class AbstractMeshTopology(abc.ABC):
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
                 dm_idxs = self._entity_dm_indices("interior_facet", force_return_array=True)
                 old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("interior_facet")
+            case "interior_facet_hanging":
+                iterset = self.interior_facets_hanging
+                dmlabel_name = dmcommon.FACE_SETS_LABEL
+                dm_idxs = self._entity_dm_indices("interior_facet_hanging", force_return_array=True)
+                old_to_new_entity_numbering = self._dm_to_entity_numbering_sec("interior_facet_hanging")
             case "exterior_facet_top":
                 iterset = self.exterior_facets_top
                 dmlabel_name = dmcommon.FACE_SETS_LABEL
@@ -1509,6 +1549,13 @@ class AbstractMeshTopology(abc.ABC):
                 "Closures and permutations can only be computed together for "
                 "simplices and quads"
             )
+            if self.has_hanging_facets:
+                # The orientation algorithm needs conforming facets, so use the
+                # orientations of the mesh that the octrees were made from.
+                return dmcommon.cell_closures_and_perms_quad(
+                    self, dmcommon.quad_orientations_from_label(self)
+                )
+
             petsctools.cite("Homolya2016")
             petsctools.cite("McRae2016")
 
@@ -1606,6 +1653,8 @@ class AbstractMeshTopology(abc.ABC):
             ]
         else:
             support_names = ["exterior_facet", "interior_facet"]
+            if self.has_hanging_facets:
+                support_names.append("interior_facet_hanging")
 
         supports = {}
         for support_name in support_names:
@@ -2210,6 +2259,10 @@ class MeshTopology(AbstractMeshTopology):
         return dmcommon.get_dm_cell_types(self.topology_dm)
 
     @cached_property
+    def has_hanging_facets(self) -> bool:
+        return self.topology_dm.hasLabel(dmcommon.HANGING_FACETS_LABEL)
+
+    @cached_property
     def strata_offsets(self) -> tuple[int, ...]:
         return tuple(
             self.topology_dm.getDepthStratum(dim)[0]
@@ -2539,6 +2592,8 @@ class MeshTopology(AbstractMeshTopology):
                           "ghost",
                           "exterior_facets",
                           "interior_facets",
+                          dmcommon.HANGING_FACETS_LABEL,
+                          dmcommon.QUAD_ORIENTATION_LABEL,
                           "firedrake_is_ghost"):
             raise ValueError(f"Label name {label_name} is reserved")
         if not isinstance(tf, function.CoordinatelessFunction):

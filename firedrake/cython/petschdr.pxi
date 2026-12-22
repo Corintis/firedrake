@@ -104,6 +104,19 @@ cdef extern from "petscdmplex.h" nogil:
     PetscErrorCode DMPlexSetCellType(PETSc.PetscDM, PetscInt, PetscDMPolytopeType)
     PetscErrorCode DMPlexGetCellType(PETSc.PetscDM, PetscInt, PetscDMPolytopeType*)
 
+    PetscErrorCode DMPlexGetTree(PETSc.PetscDM, PETSc.PetscSection*, PetscInt*[], PetscInt*[], PETSc.PetscSection*, PetscInt*[])
+    PetscErrorCode DMPlexGetTreeParent(PETSc.PetscDM, PetscInt, PetscInt*, PetscInt*)
+    PetscErrorCode DMPlexGetTreeChildren(PETSc.PetscDM, PetscInt, PetscInt*, const PetscInt*[])
+
+cdef extern from "petscdmforest.h" nogil:
+    PetscErrorCode DMForestSetBaseDM(PETSc.PetscDM, PETSc.PetscDM)
+    PetscErrorCode DMForestSetPartitionOverlap(PETSc.PetscDM, PetscInt)
+    PetscErrorCode DMForestSetInitialRefinement(PETSc.PetscDM, PetscInt)
+    PetscErrorCode DMForestSetAdaptivityLabel(PETSc.PetscDM, DMLabel)
+    PetscErrorCode DMForestSetAdaptivityForest(PETSc.PetscDM, PETSc.PetscDM)
+    PetscErrorCode DMForestSetComputeAdaptivitySF(PETSc.PetscDM, PetscBool)
+    PetscErrorCode DMForestTemplate(PETSc.PetscDM, MPI.MPI_Comm, PETSc.PetscDM*)
+
 cdef extern from "petscdmplextransform.h" nogil:
     PetscErrorCode DMPlexGetTransform(PETSc.PetscDM, PETSc.PetscDMPlexTransform*)
     PetscErrorCode DMPlexTransformGetSourcePoint(

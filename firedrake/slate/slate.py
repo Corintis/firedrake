@@ -986,6 +986,10 @@ class Tensor(TensorBase):
         if r not in (0, 1, 2):
             raise NotImplementedError(f"No support for tensors of rank {r}.")
 
+        if any(it.integral_type() == "interior_facet" and it.ufl_domain().topology.has_hanging_facets
+               for it in form.integrals()):
+            raise NotImplementedError("Slate does not support interior facet integrals on meshes with hanging nodes.")
+
         form = map_integrands(RemoveNegativeRestrictions(), form)
 
         super(Tensor, self).__init__()

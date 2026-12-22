@@ -518,6 +518,8 @@ def ExtrudedMesh(
 
     if name is not None and name == mesh.name:
         raise ValueError("Extruded mesh and base mesh can not have the same name")
+    if mesh.topology.has_hanging_facets:
+        raise NotImplementedError("Can not extrude a mesh with hanging nodes")
     name = name if name is not None else mesh.name + "_extruded"
     layers = np.asarray(layers, dtype=IntType)
     if layer_height is None:
